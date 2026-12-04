@@ -2,7 +2,7 @@ import gsap from "gsap";
 import { CustomEase } from "gsap/CustomEase";
 import * as THREE from "three";
 import { createNoise, loadTextures, type MapTextures } from "./assets";
-import { norway, WORLD_SIZE, type Point } from "./config";
+import { cloudSets, norway, WORLD_SIZE, worldClouds, worldFocus as worldView, type Point } from "./config";
 import * as shaders from "./shaders";
 
 gsap.registerPlugin(CustomEase);
@@ -29,15 +29,6 @@ const FOV = 32;
 const HALF_FOV_TAN = Math.tan(THREE.MathUtils.degToRad(FOV / 2));
 const SIDE = WORLD_SIZE * norway.scale;
 const CLOUDS = 7;
-/**
- * Painted clouds drift on one slow wind. Each layer has its own height, reach in map units,
- * and pace in seconds; higher layers travel a little further.
- */
-const CLOUD_DRIFT = [
-  { z: 0.35, reach: 0.15, seconds: 38, offset: 0 },
-  { z: 0.6, reach: 0.19, seconds: 44, offset: 0.5 },
-  { z: 0.9, reach: 0.23, seconds: 50, offset: 0.9 },
-];
 /** Seconds into the journey at which the camera comes to rest. */
 const LANDING = 6.2;
 
@@ -118,22 +109,34 @@ export async function createMapScene(options: Options) {
     shaders.worldFragment,
     {
       uMap: { value: textures.world },
-      uSea: { value: textures.worldSea },
-      uSize: { value: WORLD_SIZE },
     },
     new THREE.Vector2(),
     0,
-    120,
+    WORLD_SIZE,
   );
-  const worldClouds = [textures.cloud1, textures.cloud2, textures.cloud3].map((map, i) =>
-    plane(
+  const drifting = worldClouds.map((cloud) => {
+    const { u, v, w, h } = cloud.rect;
+    const home = onWorld({ u: u + w / 2, v: v + h / 2 });
+    const layer = plane(
       shaders.worldCloudFragment,
-      { uMap: { value: map }, uOpacity: { value: 1 } },
-      new THREE.Vector2(),
-      CLOUD_DRIFT[i].z,
-      WORLD_SIZE,
-    ),
-  );
+      {
+        uMap: { value: textures[cloud.art] },
+        uRect: { value: new THREE.Vector4(u, v, w, h) },
+        uOpacity: { value: 1 },
+      },
+      home,
+      cloud.z,
+      w * WORLD_SIZE,
+      h * WORLD_SIZE,
+    );
+    // A cloud the canvas cuts off only ever moves outwards, so the cut stays out of sight.
+    const room = cloud.reach + Math.abs(cloudSets[cloud.set].pull);
+    if (u === 0) home.x -= room;
+    if (u + w === 1) home.x += room;
+    if (v === 0) home.y += room * 0.6;
+    if (v + h === 1) home.y -= room * 0.6 + cloud.reach * 0.2;
+    return { ...cloud, ...layer, home };
+  });
   const { worldFog: cover } = norway;
   const starFog = plane(
     shaders.episodeFogFragment,
@@ -150,25 +153,16 @@ export async function createMapScene(options: Options) {
   );
   const mist = plane(
     shaders.worldMistFragment,
-    { uCuts: { value: textures.worldCuts }, uSize: { value: WORLD_SIZE }, uHaze: { value: 1 } },
+    { uSize: { value: WORLD_SIZE }, uHaze: { value: 1 }, uClosed: { value: 0 } },
     new THREE.Vector2(),
     0,
     120,
   );
-  /** Where Norway's painting sits, and how far its sea carries on to the left and up. */
-  const regionSpace = {
-    uCentre: { value: centre },
-    uSide: { value: SIDE },
-    uReach: { value: new THREE.Vector2(1, 1) },
-  };
   const ship = norway.ship.art;
   const region = plane(
     shaders.regionFragment,
     {
-      ...regionSpace,
       uMap: { value: textures.region },
-      uSea: { value: textures.regionSea },
-      uSeaWidth: { value: norway.seaWidth },
       uWaves: { value: 1 },
       uLand: { value: textures.landMask },
       uStar: { value: vec(ep1.star) },
@@ -181,16 +175,17 @@ export async function createMapScene(options: Options) {
     },
     centre,
     0,
-    SIDE * 14,
+    SIDE,
   );
   const veil = plane(
     shaders.veilFragment,
     {
-      ...regionSpace,
+      uCentre: { value: centre },
+      uSide: { value: SIDE },
       uFogArt: { value: textures.fogArt },
       uStar: { value: vec(ep1.star) },
       uDensity: { value: 0 },
-      uHorizon: { value: 3 },
+      uHorizon: { value: 2.5 },
       uEdge: { value: 0 },
       uClear: clear,
     },
@@ -254,7 +249,7 @@ export async function createMapScene(options: Options) {
 
   const view = { dive: 0, pitch: 0, bearing: 0 };
   /** The star is the same object in both places; it is hidden for the flight between. */
-  const beacon = { intro: 0, hover: 0, star: 1, waves: 1, turn: 0, breath: 0 };
+  const beacon = { intro: 0, hover: 0, star: 1, waves: 1, breath: 0 };
   /** On the way home the star keeps its size while the fog closes over it. */
   let covering = false;
   const worldFocus = new THREE.Vector2();
@@ -279,18 +274,20 @@ export async function createMapScene(options: Options) {
     camera.aspect = aspect;
     camera.updateProjectionMatrix();
 
-    // Both maps are shown whole.
-    far = Math.max(WORLD_SIZE * 0.95, (WORLD_SIZE * 0.97) / aspect) / (2 * HALF_FOV_TAN);
-    // Norway rests against the right and bottom of the screen, where its land is cut off.
-    // Open sea fills whatever is left over, to the left or above.
-    const margin = 0.004;
-    const tall = (1 - margin * 2) * Math.max(1, 1 / aspect);
+    // Each painting covers the screen. Its outermost rim stays out of sight, so the clouds
+    // can drift without showing where the canvas cuts them off.
+    const tall = 0.94 * Math.min(1, 1 / aspect);
     const wide = tall * aspect;
+    const inView = ({ u, v }: Point) => ({
+      u: THREE.MathUtils.clamp(u, 0.03 + wide / 2, 0.97 - wide / 2),
+      v: THREE.MathUtils.clamp(v, 0.03 + tall / 2, 0.97 - tall / 2),
+    });
+    worldFocus.copy(onWorld(inView(worldView)));
+    regionFocus.copy(onRegion(inView(norway.focus)));
+    far = (WORLD_SIZE * tall) / (2 * HALF_FOV_TAN);
     near = (SIDE * tall) / (2 * HALF_FOV_TAN);
-    regionFocus.copy(onRegion({ u: 1 - margin - wide / 2, v: 1 - margin - tall / 2 }));
     // Larger waves where the painting is small, so they can still be seen on a phone.
     region.uniforms.uWaves.value = THREE.MathUtils.clamp((700 * tall) / height, 1, 1.7);
-    regionSpace.uReach.value.set(wide - 0.5, tall - 0.5).addScalar(0.1);
 
     clouds.forEach(({ mesh }, i) => {
       const z = heightAt(0.16 + (i / (CLOUDS - 1)) * 0.5);
@@ -305,6 +302,15 @@ export async function createMapScene(options: Options) {
     });
     render();
   }
+
+  // Where the mouse is, from -1 to 1 across the screen, and how far each cloud set has followed.
+  const mouse = new THREE.Vector2();
+  const followed = cloudSets.map(() => new THREE.Vector2());
+  const onMouseMove = (event: PointerEvent) => {
+    if (event.pointerType !== "mouse") return;
+    mouse.set((event.clientX / width) * 2 - 1, 1 - (event.clientY / height) * 2);
+  };
+  const onMouseLeave = () => mouse.set(0, 0);
 
   const projected = new THREE.Vector3();
   function render() {
@@ -336,25 +342,30 @@ export async function createMapScene(options: Options) {
     );
     glow.mesh.scale.setScalar(starSize * 2 * (1 + 0.08 * breath));
     glow.uniforms.uOpacity.value = beacon.intro * beacon.waves * (0.45 + 0.25 * breath);
-    // Only the star in Norway turns.
-    star.mesh.rotation.z = inRegion ? -beacon.turn : 0;
     star.uniforms.uOpacity.value = beacon.intro * beacon.star;
     waves.mesh.scale.setScalar(starSize * 1.75);
     waves.uniforms.uOpacity.value = beacon.intro * beacon.waves * (0.75 + beacon.hover * 0.25);
 
+    // Fog waits outside the painting until the camera tilts and could see past its edge.
+    mist.uniforms.uClosed.value = THREE.MathUtils.smoothstep(view.dive, 0, 0.05);
+
     const overhead = 1 - THREE.MathUtils.smoothstep(view.dive, 0.2, 0.45);
-    worldClouds.forEach(({ mesh, uniforms }, i) => {
-      const { z, reach, seconds, offset } = CLOUD_DRIFT[i];
+    for (const { mesh, uniforms, home, rect, set, z, reach, seconds, offset, lean } of drifting) {
       const phase = (time.value / seconds) * Math.PI * 2 + offset;
       // A second, slower wave keeps the drift from ever feeling like a loop.
       const drift = reach * (Math.sin(phase) * 0.8 + Math.sin(phase * 0.37) * 0.2);
+      const { pull } = cloudSets[set];
       // Scaled for height, so from the world view each cloud sits where it was painted.
       const scale = 1 - z / far;
-      mesh.position.set(drift * scale, drift * -0.18 * scale, z);
-      mesh.scale.setScalar(WORLD_SIZE * scale);
+      mesh.position.set(
+        worldFocus.x * (z / far) + (home.x + drift + pull * followed[set].x) * scale,
+        worldFocus.y * (z / far) + (home.y + drift * lean + pull * 0.6 * followed[set].y) * scale,
+        z,
+      );
+      mesh.scale.set(rect.w * WORLD_SIZE * scale, rect.h * WORLD_SIZE * scale, 1);
       uniforms.uOpacity.value = overhead;
       mesh.visible = overhead > 0;
-    });
+    }
 
     const travelling = THREE.MathUtils.clamp(view.dive / 0.08, 0, 1);
     for (const { mesh, uniforms } of clouds) {
@@ -382,21 +393,9 @@ export async function createMapScene(options: Options) {
   /* ---------- The journey ---------- */
 
   let phase: Phase = "loading";
-  // A clockwise push, a short stop, then the next. Quarter turns always rest upright.
-  const push = gsap.to(beacon, {
-    turn: Math.PI / 2,
-    duration: 0.6,
-    ease: CustomEase.create("push", "M0,0 C0.34,0 0.12,1 1,1"),
-    delay: 0.15,
-    repeat: -1,
-    repeatDelay: 0.15,
-    paused: true,
-  });
   const setPhase = (next: Phase) => {
     if (next === phase) return;
     phase = next;
-    if (next === "region" && !reducedMotion) push.restart(true);
-    if (next === "world") push.pause(0);
     onPhase(next);
   };
 
@@ -421,7 +420,8 @@ export async function createMapScene(options: Options) {
     .to(region.uniforms.uReveal, { value: 0.46, duration: 1.7, ease: soft }, 1.8)
     .to(region.uniforms.uReveal, { value: 1, duration: 1.6, ease: soft }, 3.6)
     .to(veil.uniforms.uEdge, { value: 1, duration: 1.2, ease: soft }, 1.8)
-    .to(veil.uniforms.uHorizon, { value: 0.6, duration: 3, ease: "sine.out" }, 2.4)
+    .to(veil.uniforms.uHorizon, { value: 0, duration: 2.4, ease: "sine.out" }, 2.4)
+    .to(veil.uniforms.uHorizon, { value: 0.3, duration: 1.3, ease: soft }, LANDING - 1.3)
     .to([fog1.uniforms.uOpacity, fog2.uniforms.uOpacity], { value: 1, duration: 1 }, 2)
     // The wider fog belongs to the flight: it gathers, then parts outward from the star
     // and is gone by landing, leaving only the two episodes covered.
@@ -460,7 +460,8 @@ export async function createMapScene(options: Options) {
       .to(region.uniforms.uReveal, { value: 0, duration: 1.7, ease: soft }, 2.4)
       .to([fog1.uniforms.uOpacity, fog2.uniforms.uOpacity], { value: 0, duration: 1, ease: soft }, 2.8)
       // Then it thins away over the world map, and the star returns.
-      .to(veil.uniforms.uHorizon, { value: 3, duration: 2.6, ease: "sine.inOut" }, 0.9)
+      .to(veil.uniforms.uHorizon, { value: 0, duration: 0.9, ease: soft }, 0.2)
+      .to(veil.uniforms.uHorizon, { value: 2.5, duration: 2.4, ease: "sine.inOut" }, 1.3)
       .to(veil.uniforms.uDensity, { value: 0, duration: 2.2, ease: soft }, 3)
       .to(veil.uniforms.uEdge, { value: 0, duration: 1.4, ease: soft }, 3.9)
       .to(beacon, { star: 1, duration: 0.9, ease: soft }, 5)
@@ -513,9 +514,13 @@ export async function createMapScene(options: Options) {
   /* ---------- Running ---------- */
 
   const tick = (_: number, delta: number) => {
-    time.value += Math.min(delta, 50) / 1000;
+    const seconds = Math.min(delta, 50) / 1000;
+    time.value += seconds;
+    followed.forEach((at, i) => at.lerp(mouse, 1 - Math.exp(-seconds / cloudSets[i].lag)));
     render();
   };
+  // Draw every layer once while loading, so the first flight doesn't stall on its shaders.
+  renderer.render(scene, camera);
   const observer = new ResizeObserver(resize);
   observer.observe(canvas);
 
@@ -529,6 +534,8 @@ export async function createMapScene(options: Options) {
     resize();
     setPhase("opening");
     gsap.ticker.add(tick);
+    window.addEventListener("pointermove", onMouseMove);
+    document.documentElement.addEventListener("pointerleave", onMouseLeave);
     gsap.to(beacon, { breath: 1, duration: 1.5, ease: soft, repeat: -1, yoyo: true });
     // The map clears first, then the fog over Norway lifts and shows the star.
     gsap.to(starFog.uniforms.uDissolve, { value: 1, duration: 2, delay: 1.5, ease: soft });
@@ -545,9 +552,10 @@ export async function createMapScene(options: Options) {
   function dispose() {
     observer.disconnect();
     gsap.ticker.remove(tick);
+    window.removeEventListener("pointermove", onMouseMove);
+    document.documentElement.removeEventListener("pointerleave", onMouseLeave);
     journey.kill();
     homeward?.kill();
-    push.kill();
     gsap.killTweensOf([canvas, beacon, mist.uniforms.uHaze, starFog.uniforms.uDissolve]);
     geometry.dispose();
     materials.forEach((material) => material.dispose());

@@ -36,34 +36,31 @@ const common = /* glsl */ `
     return fract(sin(dot(floor(gl_FragCoord.xy), vec2(12.9898, 78.233))) * 43758.5453) - 0.5;
   }
 
+  // Distance from a painting's edge, with rounded corners: negative inside it.
+  float rimOf(vec2 uv) {
+    vec2 d = abs(uv - 0.5) - 0.41;
+    return length(max(d, 0.0)) + min(max(d.x, d.y), 0.0) - 0.09;
+  }
+
   vec3 mistColour(float n) {
     return mix(MIST_SHADE, MIST, smoothstep(0.22, 0.68, n)) + grain() * 0.018;
   }
 `;
 
-/** The world map, with its sea carried on past the edges of the painting. */
 export const worldFragment = /* glsl */ `
   ${common}
   uniform sampler2D uMap;
-  uniform sampler2D uSea;
-  uniform float uSize;
 
   void main() {
-    vec2 uv = vec2(vWorld.x / uSize + 0.5, 0.5 - vWorld.y / uSize);
-    vec2 inset = min(uv, 1.0 - uv);
-
-    vec3 map = texture2D(uMap, clamp(uv, 0.003, 0.997)).rgb;
-    // Matches the tone of the sea within the finished painting.
-    vec3 sea = texture2D(uSea, uv).rgb * 0.934;
-    float inside = smoothstep(0.003, 0.02, min(inset.x, inset.y));
-    gl_FragColor = vec4(mix(sea, map, inside), 1.0);
+    gl_FragColor = vec4(texture2D(uMap, vUv).rgb, 1.0);
   }
 `;
 
-/** A layer of painted clouds. */
+/** One painted cloud. */
 export const worldCloudFragment = /* glsl */ `
   ${common}
   uniform sampler2D uMap;
+  uniform vec4 uRect;
   uniform float uOpacity;
 
   void main() {
@@ -73,70 +70,39 @@ export const worldCloudFragment = /* glsl */ `
     cloud.rgb *= mix(0.72, 1.0, smoothstep(0.54, 0.68, light));
 
     // Clouds cut off by the canvas melt away before the cut.
-    vec2 inset = min(vUv, 1.0 - vUv);
+    vec2 onMap = uRect.xy + vUv * uRect.zw;
+    vec2 inset = min(onMap, 1.0 - onMap);
     float edge = min(inset.x, inset.y);
-    float kept = smoothstep(0.0, 0.05, edge + (fog(vWorld * 0.3) - 0.5) * 0.06);
+    float kept = smoothstep(0.0, 0.025, edge + (fog(vWorld * 0.3) - 0.5) * 0.02);
     gl_FragColor = cloud * kept * smoothstep(0.0, 0.015, edge) * uOpacity;
   }
 `;
 
-/** Fog banks over land that runs off the painting, the far distance, and the opening. */
+/** Fog that hides the world map's edges in flight, and lies over the map at the opening. */
 export const worldMistFragment = /* glsl */ `
   ${common}
-  uniform sampler2D uCuts;
   uniform float uSize;
   uniform float uHaze;
+  uniform float uClosed;
 
   void main() {
     vec2 uv = vec2(vWorld.x / uSize + 0.5, 0.5 - vWorld.y / uSize);
     float n = fog(vWorld * 0.11);
     float m = fog(vWorld * 0.21 + 0.4);
 
-    // Distance from the painting's edge: negative inside it, positive beyond.
-    vec2 nearest = clamp(uv, 0.0, 1.0);
-    vec2 inset = min(nearest, 1.0 - nearest);
-    float beyond = distance(uv, nearest);
-    float edge = beyond > 0.0 ? beyond : -min(inset.x, inset.y);
+    float edge = rimOf(uv) - (1.0 - uClosed) * 0.12;
+    // Billows lap over the painting's rim, and always cover the edge itself.
+    float closed = smoothstep(-0.06, -0.005, edge + (n - 0.5) * 0.15 + (m - 0.5) * 0.1 + grain() * 0.004);
+    closed = max(closed, smoothstep(-0.025, -0.003, edge));
 
-    // Banks billow outward from the cut, and only lap over the painting itself.
-    float cut = texture2D(uCuts, clamp((uv + 0.6) / 2.2, 0.0, 1.0)).r * 0.5;
-    float outside = smoothstep(-0.04, 0.05, edge);
-    float reach = mix(0.03, 0.11, outside);
-    float billow = cut + ((n - 0.5) * 0.2 + (m - 0.5) * 0.16) * mix(0.7, 1.0, outside) + grain() * 0.008;
-    float bank = 1.0 - smoothstep(reach * 0.35, reach * 1.35, billow);
-    bank = max(bank, 1.0 - smoothstep(0.008, 0.045, cut));
-
-    float distant = smoothstep(0.16, 0.62, edge + (n - 0.5) * 0.4);
     float haze = 1.0 - smoothstep(uHaze * 1.5 - 0.5, uHaze * 1.5, n);
-    float a = max(max(bank, distant), haze);
-    gl_FragColor = vec4(mistColour(0.42 + n * 0.3) * a, a);
-  }
-`;
-
-/**
- * Norway's land runs off the right and bottom of its painting, but its left and top are open
- * water, so the sea carries on that way. Gives the distance from the painting's centre, where
- * 0.5 is its right or bottom edge, or the far end of the sea.
- */
-const regionSpace = /* glsl */ `
-  uniform vec2 uCentre;
-  uniform float uSide;
-  uniform vec2 uReach;
-
-  vec2 onPainting() {
-    return vec2(vWorld.x - uCentre.x, uCentre.y - vWorld.y) / uSide + 0.5;
-  }
-  vec2 outward(vec2 q) {
-    vec2 d = q - 0.5;
-    return max(d, -d * 0.5 / uReach);
+    float a = max(closed, haze);
+    gl_FragColor = vec4(mistColour(0.36 + n * 0.4) * a, a);
   }
 `;
 
 export const regionFragment = /* glsl */ `
   ${common}
-  ${regionSpace}
-  uniform sampler2D uSea;
-  uniform float uSeaWidth;
   uniform float uWaves;
   uniform sampler2D uMap;
   uniform sampler2D uLand;
@@ -149,15 +115,17 @@ export const regionFragment = /* glsl */ `
   uniform float uClear;
 
   void main() {
-    vec2 q = onPainting();
+    vec2 q = vUv;
     float n = fog(q * 1.3);
     float r = distance(q, uStar);
 
-    // Opens from the star, then on across the whole sea.
-    float front = uReveal * 1.35 - 0.15 + smoothstep(0.46, 1.0, uReveal) * 1.5 * max(uReach.x, uReach.y);
+    // Opens outward from the star.
+    float front = uReveal * 1.35 - 0.15;
     float shown = 1.0 - smoothstep(front - 0.25, front, r + (n - 0.5) * 0.25);
-    vec2 away = outward(q);
-    shown *= 1.0 - smoothstep(0.62, 0.74, max(away.x, away.y) + (n - 0.5) * 0.08);
+    vec2 inset = min(q, 1.0 - q);
+    // Its edges stay very soft until the fog has closed over them.
+    float soft = mix(0.3, 0.012, smoothstep(0.82, 1.0, uReveal));
+    shown *= smoothstep(0.0, soft, min(inset.x, inset.y) + (n - 0.5) * soft * 0.6);
 
     // The painted lines are the waves: the water is bent so they rise and fall as swells roll
     // toward the coast. It settles before reaching land and the moored boats, and calms around the ship.
@@ -168,8 +136,6 @@ export const regionFragment = /* glsl */ `
       near += texture2D(uLand, q + vec2(cos(angle), sin(angle)) * (i % 2 == 0 ? 0.011 : 0.022), 4.0).r / 8.0;
     }
     float shore = max(land, smoothstep(0.0, 0.18, near));
-    // Past the left and top there is only sea; the mask there is a mirror image.
-    shore *= smoothstep(-0.03, 0.0, min(q.x, q.y));
     float water = (1.0 - shore) * mix(0.2, 1.0, smoothstep(0.03, 0.09, distance(q, uShip)));
     // Uneven ground for the swells, so no two lines move quite alike.
     vec2 uneven = texture2D(uNoise, q * 0.3).rg;
@@ -181,13 +147,12 @@ export const regionFragment = /* glsl */ `
     // Trees sway from a planted trunk, each small group in its own time, so neighbours lean
     // different ways. Gusts wander across the land, stirring them up and letting them settle.
     float treetop = texture2D(uTrees, q).r;
-    vec2 own = texture2D(uNoise, q * 1.1 + 0.2, 4.0).rg * 22.0;
-    float gust = smoothstep(-0.5, 0.9, sin(dot(q, vec2(8.0, 5.0)) - uTime * 0.6 + uneven.r * 5.0));
-    float sway = sin(uTime * 1.5 + own.x) * 0.7 + sin(uTime * 2.3 + own.y) * 0.3;
-    at.x -= treetop * sway * mix(0.45, 1.0, gust) * 0.0052 * uWaves;
+    vec2 own = texture2D(uNoise, q * 0.8 + 0.2, 5.0).rg * 20.0;
+    float gust = smoothstep(-0.5, 0.9, sin(dot(q, vec2(8.0, 5.0)) - uTime * 0.4 + uneven.r * 5.0));
+    float sway = sin(uTime * 1.0 + own.x) * 0.75 + sin(uTime * 1.55 + own.y) * 0.25;
+    at.x -= treetop * sway * mix(0.45, 1.0, gust) * 0.0026 * uWaves;
 
-    vec3 sea = texture2D(uSea, vec2(at.x / uSeaWidth, at.y)).rgb;
-    vec3 map = mix(sea, texture2D(uMap, at).rgb, smoothstep(0.0, 0.05, min(q.x, q.y)));
+    vec3 map = texture2D(uMap, at).rgb;
 
     // The ship rides the swell: it bobs, rocks from bow to stern, and its sail sways.
     vec2 s = q - uShip;
@@ -212,7 +177,8 @@ export const regionFragment = /* glsl */ `
 export const veilFragment = /* glsl */ `
   ${common}
   uniform sampler2D uFogArt;
-  ${regionSpace}
+  uniform vec2 uCentre;
+  uniform float uSide;
   uniform vec2 uStar;
   uniform float uDensity;
   uniform float uHorizon;
@@ -220,22 +186,23 @@ export const veilFragment = /* glsl */ `
   uniform float uClear;
 
   void main() {
-    vec2 q = onPainting();
+    vec2 q = vec2(vWorld.x - uCentre.x, uCentre.y - vWorld.y) / uSide + 0.5;
     float n = fog(q * 0.85);
     float r = distance(q, uStar);
 
     float lifted = smoothstep(uClear - 0.14, uClear + 0.16, r + (n - 0.5) * 0.3 + grain() * 0.015);
     float a = clamp(uDensity * (0.42 + 0.95 * n), 0.0, 1.0) * lifted;
 
-    // Fog closes in from the horizon, coming to rest just outside the painting and its sea.
-    vec2 away = outward(q);
-    float rounded = pow(pow(max(away.x, 0.0), 8.0) + pow(max(away.y, 0.0), 8.0), 0.125);
-    float spread = (uHorizon - 0.6) * 1.5;
-    float beyond = smoothstep(uHorizon, uHorizon + 0.07 + spread, rounded + (n - 0.5) * (0.08 + spread));
-    beyond = max(beyond, smoothstep(uHorizon + 0.02, uHorizon + 0.05 + spread, rounded));
+    // Fog closes in from the horizon, closing over the painting's rim until the rim is off screen.
+    vec2 away = abs(q - 0.5);
+    float edge = rimOf(q) - uHorizon;
+    float spread = uHorizon * 1.5;
+    float billow = (n - 0.5) * (0.16 + spread) + (fog(q * 1.9 + 0.4) - 0.5) * 0.12;
+    float beyond = smoothstep(-0.085, -0.005 + spread, edge + billow + grain() * 0.006);
+    beyond = max(beyond, smoothstep(-0.05, -0.004 + spread, edge));
     a = max(a, beyond * uEdge);
 
-    vec4 art = texture2D(uFogArt, clamp(q, 0.0, 1.0)) * min(1.0, uDensity * 2.0) * (1.0 - smoothstep(0.4, 0.5, max(abs(q.x - 0.5), abs(q.y - 0.5))));
+    vec4 art = texture2D(uFogArt, clamp(q, 0.0, 1.0)) * min(1.0, uDensity * 2.0) * (1.0 - smoothstep(0.4, 0.5, max(away.x, away.y)));
     gl_FragColor = vec4(mistColour(n) * a, a) + art * (1.0 - a);
   }
 `;

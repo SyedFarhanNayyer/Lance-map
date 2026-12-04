@@ -17,94 +17,8 @@ async function save(image, name, options) {
   console.log(name, Math.round((await stat(file)).size / 1024), "KB");
 }
 
-/**
- * The finished world map has its star painted in, but the site needs to make it disappear.
- * Covers it with the land and sea beside it, then redraws the coastline it sat on.
- */
-async function worldWithoutStar() {
-  const area = { left: 3220, top: 1700, width: 400, height: 300 };
-  const base = await open("WorldMap_v03")
-    .flatten({ background: "#989d90" })
-    .removeAlpha()
-    .raw()
-    .toBuffer({ resolveWithObject: true });
-  const map = () => sharp(base.data, { raw: base.info, limitInputPixels: false });
-
-  // Drawn at four times the size of the area.
-  const svg = (body) =>
-    Buffer.from(
-      `<svg xmlns="http://www.w3.org/2000/svg" width="400" height="300" viewBox="0 0 1600 1200">${body}</svg>`,
-    );
-  const coast =
-    "M800 358 C770 385 735 396 700 403 S640 428 600 452 S520 500 480 530 S420 583 395 608 S335 680 308 712";
-  const star = `
-    <g fill="#fff" stroke="#fff" stroke-linejoin="round" stroke-linecap="round">
-      <path stroke-width="30" d="M615 372 Q630 560 858 606 Q650 640 615 842 Q590 640 372 606 Q590 560 615 372Z"/>
-      <path stroke-width="200" d="M615 606h.1"/>
-      <path stroke-width="50" d="M445 440 L775 762 M785 445 L455 765"/>
-    </g>`;
-  const soften = `<filter id="s"><feGaussianBlur stdDeviation="5"/></filter>`;
-  const sea = `<clipPath id="sea"><path d="${coast} L0 712 L0 0 L800 0Z"/></clipPath>`;
-
-  const clone = async (dx, dy, mask) =>
-    sharp(
-      await map()
-        .extract({ ...area, left: area.left + dx, top: area.top + dy })
-        .ensureAlpha()
-        .png()
-        .toBuffer(),
-    )
-      .composite([{ input: svg(mask), blend: "dest-in" }])
-      .png()
-      .toBuffer();
-
-  const layers = [
-    await clone(140, -15, `${soften}<g filter="url(#s)">${star}</g>`),
-    await clone(-17, 0, `${soften}${sea}<g clip-path="url(#sea)"><g filter="url(#s)">${star}</g></g>`),
-    svg(`
-      <g fill="none" stroke="#464541" stroke-linecap="round">
-        <path stroke-width="19" d="M700 403 C670 412 640 428 600 452 S520 500 480 530 S420 583 395 608 L372 636"/>
-        <path stroke-width="8" d="M680 456 L650 474 M622 490 C590 508 530 548 498 576 M470 600 C440 625 415 655 400 680"/>
-        <path stroke-width="8" d="M716 483 C690 498 665 512 640 528 M612 547 C580 566 548 592 520 618 M496 640 C470 664 446 686 430 705"/>
-      </g>`),
-  ];
-  const data = await map()
-    .composite(layers.map((input) => ({ input, left: area.left, top: area.top })))
-    .removeAlpha()
-    .raw()
-    .toBuffer();
-  return () => sharp(data, { raw: base.info, limitInputPixels: false });
-}
-
-/**
- * The cloudless world map has fog painted over Norway. That fog is a layer of its own here,
- * so the clear coastline is put back underneath it.
- */
-async function worldBase() {
-  const area = { left: 2960, top: 1490, width: 880, height: 660 };
-  const clean = await worldWithoutStar();
-  const patch = await sharp(await clean().extract(area).ensureAlpha().png().toBuffer())
-    .composite([
-      {
-        input: Buffer.from(
-          `<svg xmlns="http://www.w3.org/2000/svg" width="880" height="660"><filter id="s"><feGaussianBlur stdDeviation="14"/></filter><rect x="45" y="45" width="790" height="570" rx="60" fill="#fff" filter="url(#s)"/></svg>`,
-        ),
-        blend: "dest-in",
-      },
-    ])
-    .png()
-    .toBuffer();
-  const { data, info } = await sharp(path.join(source, "World Map without Cloud.png"), {
-    limitInputPixels: false,
-  })
-    .flatten({ background: "#929689" })
-    .composite([{ input: patch, left: area.left, top: area.top }])
-    .removeAlpha()
-    .raw()
-    .toBuffer({ resolveWithObject: true });
-  return () => sharp(data, { raw: info, limitInputPixels: false });
-}
-const world = await worldBase();
+// The world map without its star, paths or clouds: those are layers of their own.
+const world = () => open("WorldMap Final").flatten({ background: "#929689" }).removeAlpha();
 
 /**
  * Lifts the ship off the Norway painting so it can rock. The Water layer has the same sea
@@ -177,91 +91,112 @@ for (const [painting, name] of [
   }
 }
 
-// Norway's sea, for carrying on past the painting. The upper left is open water; further down
-// there are islands, so water from above is laid over them. The drawn lines repeat at these
-// offsets, so they still meet the painting's own. Width is mirrored in lib/map/config.ts.
-{
-  const [width, height] = [1250, 4300];
-  const painting = await open("NorwayEP01_V02")
-    .flatten({ background: "#989d90" })
-    .extract({ left: 0, top: 0, width, height })
-    .png()
-    .toBuffer();
-  const patch = async (top, bottom, offset) => {
-    const size = { width, height: bottom - top };
-    const fade = Buffer.from(
-      `<svg xmlns="http://www.w3.org/2000/svg" width="${width}" height="${size.height}"><linearGradient id="f" gradientUnits="userSpaceOnUse" x1="0" y1="0" x2="0" y2="50"><stop stop-color="#fff" stop-opacity="0"/><stop offset="1" stop-color="#fff"/></linearGradient><rect width="100%" height="100%" fill="url(#f)"/></svg>`,
-    );
-    const input = await sharp(painting)
-      .extract({ left: 0, top: top - offset, ...size })
-      .ensureAlpha()
-      .composite([{ input: fade, blend: "dest-in" }])
-      .png()
-      .toBuffer();
-    return { input, left: 0, top };
+/**
+ * Cuts every cloud out of its layer so each can drift on its own. Pixels belong to the nearest
+ * cloud; specks of paint far from any cloud are dropped.
+ * Rects are mirrored in lib/map/config.ts.
+ */
+async function cutClouds(layer, clouds) {
+  const step = 4;
+  const size = 4400 / step;
+  const alpha = await open(layer).extractChannel("alpha").resize(size, size).raw().toBuffer();
+  const owner = new Int16Array(size * size);
+  const around = (i) => {
+    const x = i % size;
+    return [x > 0 && i - 1, x < size - 1 && i + 1, i >= size && i - size, i + size < owner.length && i + size]
+      .filter((next) => next !== false);
   };
-  const sea = await sharp(painting)
-    .composite([await patch(2250, 2580, 714), await patch(2520, height, 2499)])
-    .removeAlpha()
-    .png()
-    .toBuffer();
-  for (const [size, suffix] of [[4096, ""], [2048, "-m"]]) {
-    await save(
-      sharp(sea).resize(Math.round((size * width) / height), size),
-      "norway-sea" + suffix,
-      { quality: 84 },
+
+  const bodies = [];
+  const seen = new Uint8Array(size * size);
+  for (let start = 0; start < seen.length; start++) {
+    if (seen[start] || alpha[start] < 128) continue;
+    seen[start] = 1;
+    const body = [start];
+    for (let k = 0; k < body.length; k++) {
+      for (const next of around(body[k])) {
+        if (!seen[next] && alpha[next] >= 128) {
+          seen[next] = 1;
+          body.push(next);
+        }
+      }
+    }
+    if (body.length > 1500) bodies.push(body);
+  }
+  if (bodies.length !== clouds.length) throw new Error(`${layer}: found ${bodies.length} clouds`);
+
+  // Match each body to the rect that fits it best.
+  const bounds = bodies.map((body) => {
+    let [x0, y0, x1, y1] = [size, size, 0, 0];
+    for (const i of body) {
+      x0 = Math.min(x0, i % size);
+      x1 = Math.max(x1, i % size);
+      y0 = Math.min(y0, Math.floor(i / size));
+      y1 = Math.max(y1, Math.floor(i / size));
+    }
+    return [x0, y0, x1, y1].map((value) => value * step);
+  });
+  let edge = [];
+  const ids = clouds.map(([, x, y, w, h]) => {
+    const misfit = bounds.map((b) =>
+      [x, y, x + w, y + h].reduce((sum, value, k) => sum + Math.abs(value - b[k]), 0),
     );
+    const best = misfit.indexOf(Math.min(...misfit));
+    for (const i of bodies[best]) owner[i] = best + 1;
+    edge.push(...bodies[best]);
+    return best + 1;
+  });
+  if (new Set(ids).size !== clouds.length) throw new Error(`${layer}: two rects fit one cloud`);
+  for (let distance = 0; distance < 25; distance++) {
+    const grown = [];
+    for (const i of edge) {
+      for (const next of around(i)) {
+        if (!owner[next]) {
+          owner[next] = owner[i];
+          grown.push(next);
+        }
+      }
+    }
+    edge = grown;
   }
-}
 
-// World map layers that move on their own.
-for (const [layer, name] of [
-  ["WorldMap Cloud 1", "world-cloud-1"],
-  ["WorldMap Cloud 2", "world-cloud-2"],
-  ["WorldMap Cloud 3", "world-cloud-3"],
-  ["WorldMap Sea", "world-sea"],
-]) {
-  for (const [size, suffix] of [[2048, ""], [1024, "-m"]]) {
-    await save(open(layer).resize(size, size), name + suffix, { quality: 82 });
-  }
-}
-
-// World land silhouette. Land is painted warmer than sea, so red minus blue tells them apart.
-{
-  const size = 512;
-  const { data } = await world()
-    .resize(size, size)
-    .blur(1.5)
-    .raw()
-    .toBuffer({ resolveWithObject: true });
-  const mask = Buffer.alloc(size * size);
-  for (let i = 0; i < mask.length; i++) {
-    const warmth = data[i * 3] - data[i * 3 + 2];
-    mask[i] = Math.max(0, Math.min(1, (warmth - 10) / 5)) * 255;
-  }
-  // How far every point in and around the map is from land cut off by the canvas.
-  // Covers -0.6 to 1.6 of the map; white is half a map away. Fog banks grow from it.
-  const cuts = [];
-  for (let i = 0; i < size; i += 4) {
-    const t = i / size;
-    for (const [x, y, u, v] of [[i, 4, t, 0], [i, size - 5, t, 1], [4, i, 0, t], [size - 5, i, 1, t]]) {
-      if (mask[y * size + x] > 100) cuts.push([u, v]);
+  for (const [k, [name, left, top, width, height]] of clouds.entries()) {
+    const mine = Buffer.from(owner.map((id) => (id === ids[k] ? 255 : 0)));
+    const keep = await sharp(mine, { raw: { width: size, height: size, channels: 1 } })
+      .extract({ left: left / step, top: top / step, width: width / step, height: height / step })
+      .blur(1.2)
+      .resize(width, height)
+      .extractChannel(0)
+      .raw()
+      .toBuffer();
+    const { data, info } = await open(layer)
+      .extract({ left, top, width, height })
+      .ensureAlpha()
+      .raw()
+      .toBuffer({ resolveWithObject: true });
+    for (let i = 0; i < keep.length; i++) data[i * 4 + 3] *= keep[i] / 255;
+    for (const [scale, suffix] of [[0.75, ""], [0.375, "-m"]]) {
+      const image = sharp(data, { raw: info }).resize(Math.round(width * scale), Math.round(height * scale));
+      await save(image, `cloud-${name}${suffix}`, { quality: 84 });
     }
   }
-  const field = 256;
-  const distance = Buffer.alloc(field * field);
-  for (let i = 0; i < distance.length; i++) {
-    const u = (((i % field) + 0.5) / field) * 2.2 - 0.6;
-    const v = ((Math.floor(i / field) + 0.5) / field) * 2.2 - 0.6;
-    const nearest = Math.min(...cuts.map(([x, y]) => Math.hypot(u - x, v - y)));
-    distance[i] = Math.min(1, nearest / 0.5) * 255;
-  }
-  await save(
-    sharp(distance, { raw: { width: field, height: field, channels: 1 } }),
-    "world-cut-distance",
-    { lossless: true },
-  );
 }
+await cutClouds("WorldMap Cloud 1", [
+  ["southwest", 392, 3268, 1524, 1104],
+  ["greenland", 1464, 1424, 708, 516],
+]);
+await cutClouds("WorldMap Cloud 2", [
+  ["southeast", 3248, 3472, 1152, 928],
+  ["south", 1244, 2572, 1160, 900],
+  ["north", 1640, 0, 1124, 520],
+  ["north-small", 1640, 300, 564, 300],
+]);
+await cutClouds("WorldMap Cloud 3", [
+  ["northwest", 0, 116, 1256, 1104],
+  ["west", 0, 1628, 1172, 1164],
+  ["northeast", 2312, 544, 1352, 960],
+  ["west-small", 0, 1496, 428, 240],
+]);
 
 // Land silhouette, used to keep the water movement off the land.
 await save(

@@ -2,14 +2,18 @@ import * as THREE from "three";
 
 const FILES = {
   world: "world",
-  worldSea: "world-sea",
-  worldCuts: "world-cut-distance",
   worldFog: "world-fog",
-  cloud1: "world-cloud-1",
-  cloud2: "world-cloud-2",
-  cloud3: "world-cloud-3",
+  cloudSouthwest: "cloud-southwest",
+  cloudGreenland: "cloud-greenland",
+  cloudSoutheast: "cloud-southeast",
+  cloudSouth: "cloud-south",
+  cloudNorth: "cloud-north",
+  cloudNorthSmall: "cloud-north-small",
+  cloudNorthwest: "cloud-northwest",
+  cloudWest: "cloud-west",
+  cloudNortheast: "cloud-northeast",
+  cloudWestSmall: "cloud-west-small",
   region: "norway",
-  regionSea: "norway-sea",
   landMask: "norway-land-mask",
   ship: "norway-ship",
   trees: "norway-trees",
@@ -20,10 +24,7 @@ const FILES = {
 } as const;
 
 /** Paintings that also come in a phone size. */
-const SIZED = new Set(["world", "worldSea", "cloud1", "cloud2", "cloud3", "region", "regionSea"]);
-
-/** Paintings that carry on past their edges, mirrored so their lines always meet. */
-const MIRRORED = new Set(["worldSea", "region", "regionSea", "landMask", "trees"]);
+const isSized = (key: string) => key === "world" || key === "region" || key.startsWith("cloud");
 
 export type MapTextures = Record<keyof typeof FILES, THREE.Texture>;
 
@@ -35,7 +36,7 @@ export async function loadTextures(
 ): Promise<MapTextures> {
   const entries = await Promise.all(
     Object.entries(FILES).map(async ([key, file]) => {
-      const suffix = small && SIZED.has(key) ? "-m" : "";
+      const suffix = small && isSized(key) ? "-m" : "";
       const response = await fetch(`/maps/${file}${suffix}.webp`, { signal });
       if (!response.ok) throw new Error(`Could not load ${file}`);
       const bitmap = await createImageBitmap(await response.blob(), {
@@ -49,7 +50,6 @@ export async function loadTextures(
       texture.generateMipmaps = true;
       texture.minFilter = THREE.LinearMipmapLinearFilter;
       texture.anisotropy = anisotropy;
-      if (MIRRORED.has(key)) texture.wrapS = texture.wrapT = THREE.MirroredRepeatWrapping;
       texture.needsUpdate = true;
       return [key, texture] as const;
     }),

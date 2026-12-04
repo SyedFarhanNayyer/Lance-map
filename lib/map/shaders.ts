@@ -137,10 +137,13 @@ export const regionFragment = /* glsl */ `
   ${regionSpace}
   uniform sampler2D uSea;
   uniform float uSeaWidth;
+  uniform float uWaves;
   uniform sampler2D uMap;
   uniform sampler2D uLand;
   uniform vec2 uStar;
   uniform vec2 uShip;
+  uniform sampler2D uShipArt;
+  uniform vec4 uShipRect;
   uniform float uReveal;
   uniform float uClear;
 
@@ -155,13 +158,37 @@ export const regionFragment = /* glsl */ `
     vec2 away = outward(q);
     shown *= 1.0 - smoothstep(0.62, 0.74, max(away.x, away.y) + (n - 0.5) * 0.08);
 
-    // Water lines swell gently; land, boats and the ship stay put.
+    // The painted lines are the waves: the water is bent so they rise and fall as swells roll
+    // toward the coast. It settles before reaching land and the moored boats, and calms around the ship.
     float land = texture2D(uLand, q).r;
-    float still = max(land, 1.0 - smoothstep(0.035, 0.06, distance(q, uShip)));
-    float swell = sin(q.x * 90.0 + uTime * 0.7 + n * 9.0) * sin(q.x * 37.0 - uTime * 0.45);
-    vec2 at = q + vec2(0.0, swell * 0.0007 * (1.0 - still));
+    float near = 0.0;
+    for (int i = 0; i < 8; i++) {
+      float angle = float(i) * 0.785;
+      near += texture2D(uLand, q + vec2(cos(angle), sin(angle)) * (i % 2 == 0 ? 0.011 : 0.022), 4.0).r / 8.0;
+    }
+    float shore = max(land, smoothstep(0.0, 0.18, near));
+    // Past the left and top there is only sea; the mask there is a mirror image.
+    shore *= smoothstep(-0.03, 0.0, min(q.x, q.y));
+    float water = (1.0 - shore) * mix(0.2, 1.0, smoothstep(0.03, 0.09, distance(q, uShip)));
+    // Uneven ground for the swells, so no two lines move quite alike.
+    vec2 uneven = texture2D(uNoise, q * 0.3).rg;
+    float roll = dot(q, vec2(40.0, 15.0)) / uWaves + uneven.r * 9.0 - uTime * 1.5;
+    float chop = dot(q, vec2(71.0, -24.0)) / uWaves + uneven.g * 7.0 - uTime * 2.1;
+    float height = mix(0.0045, 0.009, uneven.g) * uWaves;
+    // Sideways movement gathers the lines into peaks, as in the waves drawn on the map.
+    vec2 at = q + water * height * (vec2(cos(roll), sin(roll)) + 0.35 * vec2(cos(chop), sin(chop)));
     vec3 sea = texture2D(uSea, vec2(at.x / uSeaWidth, at.y)).rgb;
     vec3 map = mix(sea, texture2D(uMap, at).rgb, smoothstep(0.0, 0.05, min(q.x, q.y)));
+
+    // The ship rides the swell: it bobs, rocks from bow to stern, and its sail sways.
+    vec2 s = q - uShip;
+    s -= vec2(sin(uTime * 0.4) * 0.0022, sin(uTime * 1.5) * 0.0018) * uWaves;
+    float rock = (sin(uTime * 1.5 + 1.2) * 0.055 + sin(uTime * 0.93) * 0.025) * uWaves;
+    s = mat2(cos(rock), -sin(rock), sin(rock), cos(rock)) * s;
+    s.x += min(s.y + 0.008, 0.0) * sin(uTime * 1.1 + 0.6) * 0.07;
+    vec2 onShip = (s + uShip - uShipRect.xy) / uShipRect.zw;
+    vec4 ship = texture2D(uShipArt, clamp(onShip, 0.0, 1.0));
+    map = ship.rgb + map * (1.0 - ship.a);
 
     // Uncharted ground keeps the world map's faded inks until its fog lifts.
     float charted = 1.0 - smoothstep(uClear - 0.1, uClear + 0.22, min(r, 0.85) + (n - 0.5) * 0.2);

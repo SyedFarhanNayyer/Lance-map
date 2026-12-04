@@ -161,6 +161,7 @@ export async function createMapScene(options: Options) {
     uSide: { value: SIDE },
     uReach: { value: new THREE.Vector2(1, 1) },
   };
+  const ship = norway.ship.art;
   const region = plane(
     shaders.regionFragment,
     {
@@ -168,9 +169,12 @@ export async function createMapScene(options: Options) {
       uMap: { value: textures.region },
       uSea: { value: textures.regionSea },
       uSeaWidth: { value: norway.seaWidth },
+      uWaves: { value: 1 },
       uLand: { value: textures.landMask },
       uStar: { value: vec(ep1.star) },
       uShip: { value: vec(norway.ship) },
+      uShipArt: { value: textures.ship },
+      uShipRect: { value: new THREE.Vector4(ship.u, ship.v, ship.w, ship.h) },
       uReveal: { value: 0 },
       uClear: clear,
     },
@@ -283,6 +287,8 @@ export async function createMapScene(options: Options) {
     const wide = tall * aspect;
     near = (SIDE * tall) / (2 * HALF_FOV_TAN);
     regionFocus.copy(onRegion({ u: 1 - margin - wide / 2, v: 1 - margin - tall / 2 }));
+    // Larger waves where the painting is small, so they can still be seen on a phone.
+    region.uniforms.uWaves.value = THREE.MathUtils.clamp((700 * tall) / height, 1, 1.7);
     regionSpace.uReach.value.set(wide - 0.5, tall - 0.5).addScalar(0.1);
 
     clouds.forEach(({ mesh }, i) => {

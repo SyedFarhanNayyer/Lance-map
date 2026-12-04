@@ -25,8 +25,8 @@ export const norway = {
   starSize: { world: 146 / 4400, region: 146 / 4300 },
   /** Width of the sea that carries on past the painting, as a share of the painting. */
   seaWidth: 1250 / 4300,
-  /** The moored ship, so the water movement leaves it alone. */
-  ship: { u: 0.42, v: 0.384 },
+  /** The ship rocks about a point on its waterline. */
+  ship: { u: 1810 / 4300, v: 1708 / 4300, art: rect(1660, 1500, 320, 300) },
   episodes: [
     {
       star: { u: 2145 / 4300, v: 2278 / 4300 },

@@ -106,10 +106,71 @@ async function worldBase() {
 }
 const world = await worldBase();
 
+/**
+ * Lifts the ship off the Norway painting so it can rock. The Water layer has the same sea
+ * without it: whatever differs is ship, and that sea fills the space it leaves.
+ */
+async function liftShip() {
+  const area = { left: 1660, top: 1500, width: 320, height: 300 };
+  const { width, height } = area;
+  const raw = (image) => image.extract(area).removeAlpha().raw().toBuffer();
+  const painting = await raw(open("NorwayEP01_V02"));
+  const water = await raw(open("Norway Water"));
+  const shape = (path) =>
+    sharp(
+      Buffer.from(
+        `<svg xmlns="http://www.w3.org/2000/svg" width="${width}" height="${height}"><rect width="100%" height="100%"/><path fill="#fff" d="${path}"/></svg>`,
+      ),
+    )
+      .extractChannel(0)
+      .raw()
+      .toBuffer();
+  const hull = await shape(
+    "M25 199C26 190 35 180 40 180L46 188L45 198C52 191 60 187 68 184L132 166L163 160L176 154L174 147C195 138 235 131 254 136L258 130L271 129L269 160L272 167L269 178L252 180C245 192 238 198 230 200L100 239C85 245 65 245 47 238L46 241L41 240C32 228 28 215 30 210L34 202Z",
+  );
+  const rigging = await shape(
+    "M112 45L122 24L154 26L174 86L180 134L168 160L168 205L88 180L110 140L104 100Z",
+  );
+
+  const alpha = Buffer.alloc(width * height);
+  const ship = Buffer.alloc(width * height * 4);
+  for (let i = 0; i < alpha.length; i++) {
+    let difference = 0;
+    for (let c = 0; c < 3; c++) {
+      // The finished painting is slightly darker than its layers.
+      water[i * 3 + c] *= 0.94;
+      difference = Math.max(difference, Math.abs(painting[i * 3 + c] - water[i * 3 + c]));
+      ship[i * 4 + c] = painting[i * 3 + c];
+    }
+    const keyed = Math.max(0, Math.min(1, (difference - 10) / 14)) * rigging[i];
+    ship[i * 4 + 3] = alpha[i] = Math.max(hull[i], keyed);
+  }
+  await save(sharp(ship, { raw: { width, height, channels: 4 } }), "norway-ship", { lossless: true });
+
+  const hole = await sharp(alpha, { raw: { width, height, channels: 1 } })
+    .blur(2)
+    .linear(5, 0)
+    .extractChannel(0)
+    .raw()
+    .toBuffer();
+  const input = await sharp(water, { raw: { width, height, channels: 3 } })
+    .joinChannel(hole, { raw: { width, height, channels: 1 } })
+    .png()
+    .toBuffer();
+  const { data, info } = await open("NorwayEP01_V02")
+    .flatten({ background: "#989d90" })
+    .composite([{ input, left: area.left, top: area.top }])
+    .removeAlpha()
+    .raw()
+    .toBuffer({ resolveWithObject: true });
+  return () => sharp(data, { raw: info, limitInputPixels: false });
+}
+const region = await liftShip();
+
 // Full paintings: a desktop and a phone size.
 for (const [painting, name] of [
   [world, "world"],
-  [() => open("NorwayEP01_V02").flatten({ background: "#989d90" }), "norway"],
+  [region, "norway"],
 ]) {
   for (const [size, suffix] of [[4096, ""], [2048, "-m"]]) {
     await save(painting().resize(size, size), name + suffix, { quality: 84 });

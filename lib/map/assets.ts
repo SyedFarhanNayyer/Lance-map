@@ -11,6 +11,7 @@ const FILES = {
   region: "norway",
   regionSea: "norway-sea",
   landMask: "norway-land-mask",
+  ship: "norway-ship",
   fogArt: "norway-fog",
   ep1Fog: "norway-ep01-fog",
   ep2Fog: "norway-ep02-fog",

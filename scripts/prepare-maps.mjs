@@ -270,6 +270,72 @@ await save(
   { quality: 80 },
 );
 
+// How far up its tree each point is: black at the foot, white at the top. Trees are the only
+// dark green on the land. Used to sway them in the wind from a planted trunk.
+{
+  const size = 2048;
+  const treeHeight = 52;
+  const { data } = await region().resize(size, size).raw().toBuffer({ resolveWithObject: true });
+  const land = await open("Norway Land").extractChannel("alpha").resize(size, size).raw().toBuffer();
+  const single = { raw: { width: size, height: size, channels: 1 } };
+  const green = Buffer.alloc(size * size);
+  for (let i = 0; i < green.length; i++) {
+    const [r, g, b] = [data[i * 3], data[i * 3 + 1], data[i * 3 + 2]];
+    green[i] = land[i] > 250 && r < 88 && g > r + 5 && g > b + 8 ? 255 : 0;
+  }
+  // Blurring closes the ink lines within a tree and drops stray specks elsewhere.
+  const solid = await sharp(green, single).blur(2.2).extractChannel(0).raw().toBuffer();
+  // Ridge lines are dark green too, but thin: keep only shapes with room for a disc inside.
+  const isGreen = (i) => solid[i] > 80;
+  const tree = new Uint8Array(size * size);
+  const queue = [];
+  for (let y = 6; y < size - 6; y++) {
+    for (let x = 6; x < size - 6; x++) {
+      const i = y * size + x;
+      let thick = isGreen(i);
+      for (let a = 0; thick && a < 12; a++) {
+        const [dx, dy] = [Math.cos(a * 0.5236) * 6, Math.sin(a * 0.5236) * 6].map(Math.round);
+        thick = isGreen(i + dy * size + dx);
+      }
+      if (thick) {
+        tree[i] = 1;
+        queue.push(i);
+      }
+    }
+  }
+  while (queue.length) {
+    const i = queue.pop();
+    for (const next of [i - 1, i + 1, i - size, i + size]) {
+      if (next >= 0 && next < tree.length && !tree[next] && isGreen(next)) {
+        tree[next] = 1;
+        queue.push(next);
+      }
+    }
+  }
+  const height = Buffer.alloc(size * size);
+  for (let x = 0; x < size; x++) {
+    // Trees at the bottom edge carry on below it.
+    let run = treeHeight;
+    for (let y = size - 1; y >= 0; y--) {
+      const i = y * size + x;
+      run = tree[i] ? Math.min(run + 1, treeHeight) : 0;
+      height[i] = (run / treeHeight) * 255;
+    }
+  }
+  // Spread a little past each tree, so the ground beside it gives way smoothly.
+  const widen = (from, step, reach) =>
+    from.map((value, i) => {
+      for (let d = -reach; d <= reach; d++) value = Math.max(value, from[i + d * step] ?? 0);
+      return value;
+    });
+  const spread = await sharp(widen(widen(height, 1, 12), size, 6), single)
+    .blur(5)
+    .extractChannel(0)
+    .raw()
+    .toBuffer();
+  await save(sharp(spread, single).resize(1024, 1024), "norway-trees", { quality: 85 });
+}
+
 await save(open("Norway Fog").resize(1024, 1024), "norway-fog", { quality: 85 });
 
 // Sprites: cropped to their painted area. Rects are mirrored in lib/map/config.ts.

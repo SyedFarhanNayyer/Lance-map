@@ -141,6 +141,7 @@ export const regionFragment = /* glsl */ `
   uniform sampler2D uMap;
   uniform sampler2D uLand;
   uniform vec2 uStar;
+  uniform sampler2D uTrees;
   uniform vec2 uShip;
   uniform sampler2D uShipArt;
   uniform vec4 uShipRect;
@@ -177,6 +178,14 @@ export const regionFragment = /* glsl */ `
     float height = mix(0.0045, 0.009, uneven.g) * uWaves;
     // Sideways movement gathers the lines into peaks, as in the waves drawn on the map.
     vec2 at = q + water * height * (vec2(cos(roll), sin(roll)) + 0.35 * vec2(cos(chop), sin(chop)));
+    // Trees sway from a planted trunk, each small group in its own time, so neighbours lean
+    // different ways. Gusts wander across the land, stirring them up and letting them settle.
+    float treetop = texture2D(uTrees, q).r;
+    vec2 own = texture2D(uNoise, q * 1.1 + 0.2, 4.0).rg * 22.0;
+    float gust = smoothstep(-0.5, 0.9, sin(dot(q, vec2(8.0, 5.0)) - uTime * 0.6 + uneven.r * 5.0));
+    float sway = sin(uTime * 1.5 + own.x) * 0.7 + sin(uTime * 2.3 + own.y) * 0.3;
+    at.x -= treetop * sway * mix(0.45, 1.0, gust) * 0.0052 * uWaves;
+
     vec3 sea = texture2D(uSea, vec2(at.x / uSeaWidth, at.y)).rgb;
     vec3 map = mix(sea, texture2D(uMap, at).rgb, smoothstep(0.0, 0.05, min(q.x, q.y)));
 

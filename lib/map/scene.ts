@@ -172,6 +172,7 @@ export async function createMapScene(options: Options) {
       uWaves: { value: 1 },
       uLand: { value: textures.landMask },
       uStar: { value: vec(ep1.star) },
+      uTrees: { value: textures.trees },
       uShip: { value: vec(norway.ship) },
       uShipArt: { value: textures.ship },
       uShipRect: { value: new THREE.Vector4(ship.u, ship.v, ship.w, ship.h) },

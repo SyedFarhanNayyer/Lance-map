@@ -12,6 +12,7 @@ const FILES = {
   regionSea: "norway-sea",
   landMask: "norway-land-mask",
   ship: "norway-ship",
+  trees: "norway-trees",
   fogArt: "norway-fog",
   ep1Fog: "norway-ep01-fog",
   ep2Fog: "norway-ep02-fog",
@@ -22,7 +23,7 @@ const FILES = {
 const SIZED = new Set(["world", "worldSea", "cloud1", "cloud2", "cloud3", "region", "regionSea"]);
 
 /** Paintings that carry on past their edges, mirrored so their lines always meet. */
-const MIRRORED = new Set(["worldSea", "region", "regionSea", "landMask"]);
+const MIRRORED = new Set(["worldSea", "region", "regionSea", "landMask", "trees"]);
 
 export type MapTextures = Record<keyof typeof FILES, THREE.Texture>;
 

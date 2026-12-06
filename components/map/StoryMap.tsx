@@ -14,11 +14,13 @@ const announcements: Partial<Record<Phase, string>> = {
 export function StoryMap() {
   const canvas = useRef<HTMLCanvasElement>(null);
   const starAnchor = useRef<HTMLDivElement>(null);
+  const logo = useRef<HTMLDivElement>(null);
   const starButton = useRef<HTMLButtonElement>(null);
   const backButton = useRef<HTMLButtonElement>(null);
   const scene = useRef<MapScene | null>(null);
   const hasTravelled = useRef(false);
   const [phase, setPhase] = useState<Phase>("loading");
+  const [progress, setProgress] = useState(0);
 
   useEffect(() => {
     const abort = new AbortController();
@@ -30,8 +32,10 @@ export function StoryMap() {
         return createMapScene({
           canvas: canvas.current!,
           starAnchor: starAnchor.current!,
+          logo: logo.current!,
           reducedMotion: window.matchMedia("(prefers-reduced-motion: reduce)").matches,
           onPhase: setPhase,
+          onProgress: setProgress,
           signal: abort.signal,
         });
       })
@@ -106,15 +110,30 @@ export function StoryMap() {
         </svg>
       </button>
 
-      {phase === "loading" && <p className={styles.loading}>Loading the map</p>}
-      {phase === "error" && (
-        <div className={styles.error} role="alert">
-          <p>The map didn’t load. Check your connection, then reload the page.</p>
-          <button type="button" className={styles.reload} onClick={() => location.reload()}>
-            Reload the page
-          </button>
+      <div className={styles.intro}>
+        <div ref={logo} className={styles.brand}>
+          <div className={styles.logo} role="img" aria-label="L’Anse aux Meadows" />
+          <div
+            className={styles.progress}
+            role="progressbar"
+            aria-label="Loading the map"
+            aria-valuemin={0}
+            aria-valuemax={100}
+            aria-valuenow={Math.round(progress * 100)}
+            data-hidden={phase === "error" || undefined}
+          >
+            <span style={{ transform: `scaleX(${progress})` }} />
+          </div>
         </div>
-      )}
+        {phase === "error" && (
+          <div className={styles.error} role="alert">
+            <p>The map didn’t load. Check your connection, then reload the page.</p>
+            <button type="button" className={styles.reload} onClick={() => location.reload()}>
+              Reload the page
+            </button>
+          </div>
+        )}
+      </div>
       <p className={styles.srOnly} aria-live="polite">
         {announcements[phase]}
       </p>

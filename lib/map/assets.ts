@@ -33,13 +33,32 @@ export async function loadTextures(
   small: boolean,
   anisotropy: number,
   signal: AbortSignal,
+  onProgress: (share: number) => void,
 ): Promise<MapTextures> {
+  // Bytes received and expected for each file, to report how much of the whole has arrived.
+  const files = Object.keys(FILES).map(() => ({ loaded: 0, total: 200_000 }));
+  const report = () => {
+    const loaded = files.reduce((sum, file) => sum + file.loaded, 0);
+    onProgress(loaded / files.reduce((sum, file) => sum + file.total, 0));
+  };
+
   const entries = await Promise.all(
-    Object.entries(FILES).map(async ([key, file]) => {
+    Object.entries(FILES).map(async ([key, file], index) => {
       const suffix = small && isSized(key) ? "-m" : "";
       const response = await fetch(`/maps/${file}${suffix}.webp`, { signal });
-      if (!response.ok) throw new Error(`Could not load ${file}`);
-      const bitmap = await createImageBitmap(await response.blob(), {
+      if (!response.ok || !response.body) throw new Error(`Could not load ${file}`);
+      const progress = files[index];
+      progress.total = Number(response.headers.get("content-length")) || progress.total;
+      const chunks: Uint8Array<ArrayBuffer>[] = [];
+      const reader = response.body.getReader();
+      for (let read = await reader.read(); !read.done; read = await reader.read()) {
+        chunks.push(read.value);
+        progress.loaded = Math.min(progress.loaded + read.value.length, progress.total);
+        report();
+      }
+      progress.loaded = progress.total;
+      report();
+      const bitmap = await createImageBitmap(new Blob(chunks, { type: "image/webp" }), {
         premultiplyAlpha: "premultiply",
         colorSpaceConversion: "none",
       });

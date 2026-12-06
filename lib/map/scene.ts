@@ -20,8 +20,12 @@ type Options = {
   canvas: HTMLCanvasElement;
   /** Moved over the world map's star every frame. */
   starAnchor: HTMLElement;
+  /** Shown over the clouds at the start, and cleared away with them. */
+  logo: HTMLElement;
   reducedMotion: boolean;
   onPhase: (phase: Phase) => void;
+  /** How much of the map has loaded, from 0 to 1. */
+  onProgress: (share: number) => void;
   signal: AbortSignal;
 };
 
@@ -47,7 +51,7 @@ const onRegion = ({ u, v }: Point) =>
   new THREE.Vector2(centre.x + (u - 0.5) * SIDE, centre.y + (0.5 - v) * SIDE);
 
 export async function createMapScene(options: Options) {
-  const { canvas, starAnchor, reducedMotion, onPhase, signal } = options;
+  const { canvas, starAnchor, logo, reducedMotion, onPhase, onProgress, signal } = options;
 
   const renderer = new THREE.WebGLRenderer({ canvas, powerPreference: "high-performance" });
   const small = Math.min(window.innerWidth, window.innerHeight) < 700;
@@ -58,6 +62,7 @@ export async function createMapScene(options: Options) {
       small || renderer.capabilities.maxTextureSize < 4096,
       Math.min(8, renderer.capabilities.getMaxAnisotropy()),
       signal,
+      onProgress,
     );
     signal.throwIfAborted();
   } catch (error) {
@@ -530,6 +535,7 @@ export async function createMapScene(options: Options) {
     beacon.intro = 1;
     resize();
     setPhase("world");
+    gsap.to(logo, { autoAlpha: 0, duration: 0.4, delay: 0.8, ease: "none" });
   } else {
     resize();
     setPhase("opening");
@@ -537,13 +543,16 @@ export async function createMapScene(options: Options) {
     window.addEventListener("pointermove", onMouseMove);
     document.documentElement.addEventListener("pointerleave", onMouseLeave);
     gsap.to(beacon, { breath: 1, duration: 1.5, ease: soft, repeat: -1, yoyo: true });
-    // The map clears first, then the fog over Norway lifts and shows the star.
-    gsap.to(starFog.uniforms.uDissolve, { value: 1, duration: 2, delay: 1.5, ease: soft });
-    gsap.to(mist.uniforms.uHaze, { value: 0, duration: 2.6, ease: soft });
+    // The logo rests on the clouds for a moment (counted from when the page opened), then
+    // thins away as they part. The map clears, then the fog over Norway lifts from the star.
+    const hold = Math.max(0.9, 2.6 - performance.now() / 1000);
+    gsap.to(logo, { autoAlpha: 0, scale: 1.04, duration: 1.6, delay: hold, ease: "sine.in" });
+    gsap.to(mist.uniforms.uHaze, { value: 0, duration: 2.8, delay: hold + 0.2, ease: soft });
+    gsap.to(starFog.uniforms.uDissolve, { value: 1, duration: 2, delay: hold + 1.7, ease: soft });
     gsap.to(beacon, {
       intro: 1,
       duration: 1.2,
-      delay: 2.3,
+      delay: hold + 2.5,
       ease: "sine.out",
       onStart: () => setPhase("world"),
     });
@@ -556,7 +565,7 @@ export async function createMapScene(options: Options) {
     document.documentElement.removeEventListener("pointerleave", onMouseLeave);
     journey.kill();
     homeward?.kill();
-    gsap.killTweensOf([canvas, beacon, mist.uniforms.uHaze, starFog.uniforms.uDissolve]);
+    gsap.killTweensOf([canvas, logo, beacon, mist.uniforms.uHaze, starFog.uniforms.uDissolve]);
     geometry.dispose();
     materials.forEach((material) => material.dispose());
     Object.values(textures).forEach((texture) => {

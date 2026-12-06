@@ -82,26 +82,67 @@
   pointer-events: auto;
 }
 
-.loading,
-.error {
+/* The logo and loading bar over the clouds at the start, with any error beneath them. */
+.intro {
   position: absolute;
-  top: 50%;
-  left: 50%;
-  translate: -50% -50%;
+  inset: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 32px;
+  padding: 24px;
+  pointer-events: none;
+}
+
+.brand {
+  --logo: #745e3c;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: clamp(28px, 5vmin, 44px);
+  animation: appear 900ms var(--settle) backwards;
+}
+
+.logo {
+  width: clamp(140px, 24vmin, 240px);
+  aspect-ratio: 84 / 108;
+  /* The logo's own gold, deepened so it can be read against the pale clouds. */
+  background: var(--logo);
+  mask: url("/lxm-logo.svg") center / contain no-repeat;
+}
+
+/* A hairline that fills as the paintings arrive. */
+.progress {
+  width: clamp(120px, 18vmin, 180px);
+  height: 2px;
+  overflow: hidden;
+  background: color-mix(in oklab, var(--logo) 22%, transparent);
+  transition: opacity 400ms var(--settle);
+}
+
+.progress[data-hidden] {
+  opacity: 0;
+}
+
+.progress span {
+  display: block;
+  height: 100%;
+  background: var(--logo);
+  transform-origin: left;
+  transition: transform 300ms var(--settle);
+}
+
+.error {
   width: min(90vw, 26rem);
   text-align: center;
   font-size: 1.25rem;
   line-height: 1.5;
 }
 
-/* Only appears if loading is actually slow. */
-.loading {
-  opacity: 0;
-  animation: appear 600ms 500ms var(--settle) forwards;
-}
-
 .reload {
   margin-top: 20px;
+  pointer-events: auto;
 }
 
 .srOnly {
@@ -114,6 +155,9 @@
 }
 
 @keyframes appear {
+  from {
+    opacity: 0;
+  }
   to {
     opacity: 1;
   }
